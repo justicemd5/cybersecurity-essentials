@@ -1,0 +1,299 @@
+# Production Kubernetes Network Policies
+# Implements microsegmentation with default-deny and explicit allow rules
+
+---
+# ============================================================
+# 1. Default Deny — Block all traffic in the namespace
+# ============================================================
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: production
+  labels:
+    policy-type: baseline
+    managed-by: security-team
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+
+---
+# ============================================================
+# 2. Allow DNS — All pods need DNS resolution
+# ============================================================
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns
+  namespace: production
+  labels:
+    policy-type: baseline
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+
+---
+# ============================================================
+# 3. Ingress Controller → Frontend
+# Only the ingress controller namespace can reach frontend pods
+# ============================================================
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ingress-to-frontend
+  namespace: production
+spec:
+  podSelector:
+    matchLabels:
+      app: frontend
+      tier: web
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: ingress-nginx
+      ports:
+        - protocol: TCP
+          port: 3000
+
+---
+# ============================================================
+# 4. Frontend → API Gateway
+# Frontend can only call the API gateway on port 8080
+# ============================================================
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-frontend-to-api
+  namespace: production
+spec:
+  podSelector:
+    matchLabels:
+      app: api-gateway
+      tier: middleware
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: frontend
+              tier: web
+      ports:
+        - protocol: TCP
+          port: 8080
+
+---
+# ============================================================
+# 5. API Gateway → Backend Microservices
+# API Gateway can reach user-service and order-service
+# ============================================================
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-api-to-user-service
+  namespace: production
+spec:
+  podSelector:
+    matchLabels:
+      app: user-service
+      tier: backend
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: api-gateway
+              tier: middleware
+      ports:
+        - protocol: TCP
+          port: 8081
+
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-api-to-order-service
+  namespace: production
+spec:
+  podSelector:
+    matchLabels:
+      app: order-service
+      tier: backend
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: api-gateway
+              tier: middleware
+      ports:
+        - protocol: TCP
+          port: 8082
+
+---
+# ============================================================
+# 6. Backend → Database
+# Only specific backend services can reach the database
+# ============================================================
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-backend-to-postgres
+  namespace: production
+spec:
+  podSelector:
+    matchLabels:
+      app: postgres
+      tier: database
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values:
+                  - user-service
+                  - order-service
+              - key: tier
+                operator: In
+                values:
+                  - backend
+      ports:
+        - protocol: TCP
+          port: 5432
+
+---
+# ============================================================
+# 7. Backend → Redis Cache
+# ============================================================
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-backend-to-redis
+  namespace: production
+spec:
+  podSelector:
+    matchLabels:
+      app: redis
+      tier: cache
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              tier: backend
+      ports:
+        - protocol: TCP
+          port: 6379
+
+---
+# ============================================================
+# 8. Backend → External APIs (egress)
+# Only order-service can reach external payment gateway
+# ============================================================
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-order-service-egress
+  namespace: production
+spec:
+  podSelector:
+    matchLabels:
+      app: order-service
+      tier: backend
+  policyTypes:
+    - Egress
+  egress:
+    # DNS
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+    # Payment gateway CIDR
+    - to:
+        - ipBlock:
+            cidr: 203.0.113.0/24  # Payment provider IP range
+      ports:
+        - protocol: TCP
+          port: 443
+
+---
+# ============================================================
+# 9. Monitoring namespace → All pods (metrics scraping)
+# ============================================================
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-prometheus-scrape
+  namespace: production
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app: prometheus
+      ports:
+        - protocol: TCP
+          port: 9090   # Prometheus metrics
+        - protocol: TCP
+          port: 15020  # Istio health
+
+---
+# ============================================================
+# 10. Block access to cloud metadata service
+# Prevents SSRF attacks that target 169.254.169.254
+# ============================================================
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: block-metadata-service
+  namespace: production
+  annotations:
+    description: "Blocks access to cloud metadata endpoint to prevent credential theft"
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    # Allow everything EXCEPT the metadata service
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 169.254.169.254/32

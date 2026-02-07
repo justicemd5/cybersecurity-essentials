@@ -1,0 +1,216 @@
+{
+  "_purpose": "Demonstrate least-privilege IAM policies for common AWS services. Each policy grants only the minimum permissions required for a specific use case.",
+  "_explanation": "These policies follow AWS IAM best practices: explicit action lists (no wildcards), resource-scoped ARNs, conditions for additional restrictions, and separate policies for different functions (separation of duties).",
+  "_expected_outcome": "Each service/function has a tightly scoped policy. If an identity is compromised, the blast radius is limited to the specific resources and actions in the policy.",
+
+  "policies": {
+    "web_application_server": {
+      "description": "Policy for an EC2 instance or ECS task running a web application. Allows reading from a specific S3 bucket, writing to SQS, reading from Secrets Manager, and writing logs.",
+      "Version": "2012-10-17",
+      "Statement": [
+        {
+          "Sid": "ReadProductImages",
+          "Effect": "Allow",
+          "Action": [
+            "s3:GetObject",
+            "s3:HeadObject"
+          ],
+          "Resource": "arn:aws:s3:::myapp-product-images/*",
+          "Condition": {
+            "StringEquals": {
+              "aws:RequestedRegion": "us-east-1"
+            }
+          }
+        },
+        {
+          "Sid": "WriteOrderQueue",
+          "Effect": "Allow",
+          "Action": [
+            "sqs:SendMessage",
+            "sqs:GetQueueAttributes"
+          ],
+          "Resource": "arn:aws:sqs:us-east-1:123456789012:order-processing-queue"
+        },
+        {
+          "Sid": "ReadApplicationSecrets",
+          "Effect": "Allow",
+          "Action": [
+            "secretsmanager:GetSecretValue"
+          ],
+          "Resource": [
+            "arn:aws:secretsmanager:us-east-1:123456789012:secret:myapp/database-*",
+            "arn:aws:secretsmanager:us-east-1:123456789012:secret:myapp/api-keys-*"
+          ],
+          "Condition": {
+            "StringEquals": {
+              "secretsmanager:ResourceTag/Environment": "production"
+            }
+          }
+        },
+        {
+          "Sid": "WriteApplicationLogs",
+          "Effect": "Allow",
+          "Action": [
+            "logs:CreateLogStream",
+            "logs:PutLogEvents",
+            "logs:DescribeLogStreams"
+          ],
+          "Resource": "arn:aws:logs:us-east-1:123456789012:log-group:/myapp/production:*"
+        },
+        {
+          "Sid": "DenyDangerousActions",
+          "Effect": "Deny",
+          "Action": [
+            "iam:*",
+            "organizations:*",
+            "s3:DeleteBucket",
+            "s3:PutBucketPolicy",
+            "ec2:RunInstances",
+            "lambda:CreateFunction"
+          ],
+          "Resource": "*"
+        }
+      ]
+    },
+
+    "ci_cd_deployment_role": {
+      "description": "Policy for a CI/CD pipeline (GitHub Actions, GitLab CI) that deploys to ECS. Can update task definitions and services, but cannot modify IAM or network configuration.",
+      "Version": "2012-10-17",
+      "Statement": [
+        {
+          "Sid": "ECRPushImages",
+          "Effect": "Allow",
+          "Action": [
+            "ecr:GetAuthorizationToken"
+          ],
+          "Resource": "*"
+        },
+        {
+          "Sid": "ECRPushToRepo",
+          "Effect": "Allow",
+          "Action": [
+            "ecr:BatchCheckLayerAvailability",
+            "ecr:PutImage",
+            "ecr:InitiateLayerUpload",
+            "ecr:UploadLayerPart",
+            "ecr:CompleteLayerUpload"
+          ],
+          "Resource": "arn:aws:ecr:us-east-1:123456789012:repository/myapp"
+        },
+        {
+          "Sid": "ECSUpdateService",
+          "Effect": "Allow",
+          "Action": [
+            "ecs:RegisterTaskDefinition",
+            "ecs:UpdateService",
+            "ecs:DescribeServices",
+            "ecs:DescribeTaskDefinition",
+            "ecs:DescribeTasks",
+            "ecs:ListTasks"
+          ],
+          "Resource": "*",
+          "Condition": {
+            "StringEquals": {
+              "aws:ResourceTag/Project": "myapp"
+            }
+          }
+        },
+        {
+          "Sid": "PassExecutionRole",
+          "Effect": "Allow",
+          "Action": "iam:PassRole",
+          "Resource": "arn:aws:iam::123456789012:role/myapp-task-execution-role",
+          "Condition": {
+            "StringEquals": {
+              "iam:PassedToService": "ecs-tasks.amazonaws.com"
+            }
+          }
+        },
+        {
+          "Sid": "ExplicitDenyDestructive",
+          "Effect": "Deny",
+          "Action": [
+            "ecs:DeleteCluster",
+            "ecs:DeleteService",
+            "ecr:DeleteRepository",
+            "iam:CreateUser",
+            "iam:CreateRole",
+            "iam:AttachRolePolicy"
+          ],
+          "Resource": "*"
+        }
+      ]
+    },
+
+    "security_audit_readonly": {
+      "description": "Read-only policy for security auditors. Can read configurations, logs, and security findings but cannot modify anything.",
+      "Version": "2012-10-17",
+      "Statement": [
+        {
+          "Sid": "SecurityAuditRead",
+          "Effect": "Allow",
+          "Action": [
+            "cloudtrail:LookupEvents",
+            "cloudtrail:GetTrailStatus",
+            "cloudtrail:DescribeTrails",
+            "config:Describe*",
+            "config:Get*",
+            "config:List*",
+            "guardduty:Get*",
+            "guardduty:List*",
+            "iam:Get*",
+            "iam:List*",
+            "iam:GenerateCredentialReport",
+            "iam:GetCredentialReport",
+            "s3:GetBucketPolicy",
+            "s3:GetBucketAcl",
+            "s3:GetEncryptionConfiguration",
+            "s3:GetBucketLogging",
+            "s3:GetBucketVersioning",
+            "s3:ListAllMyBuckets",
+            "ec2:Describe*",
+            "rds:Describe*",
+            "logs:Describe*",
+            "logs:GetLogEvents",
+            "logs:FilterLogEvents",
+            "securityhub:Get*",
+            "securityhub:List*",
+            "access-analyzer:Get*",
+            "access-analyzer:List*"
+          ],
+          "Resource": "*"
+        },
+        {
+          "Sid": "DenyAllWrite",
+          "Effect": "Deny",
+          "Action": [
+            "iam:Create*",
+            "iam:Delete*",
+            "iam:Update*",
+            "iam:Put*",
+            "iam:Attach*",
+            "iam:Detach*",
+            "s3:PutObject",
+            "s3:DeleteObject",
+            "ec2:RunInstances",
+            "ec2:TerminateInstances"
+          ],
+          "Resource": "*"
+        }
+      ]
+    }
+  },
+
+  "best_practices_checklist": [
+    "Use IAM roles (not long-lived access keys) for all AWS service access",
+    "Enable MFA for all human IAM users",
+    "Use AWS Organizations SCPs to enforce guardrails across accounts",
+    "Implement IAM Access Analyzer to find unused permissions",
+    "Set up CloudTrail in all regions (including regions you don't use)",
+    "Never use the root account for daily operations",
+    "Use condition keys to restrict by IP, MFA, region, and tags",
+    "Review IAM policies quarterly using credential reports",
+    "Use permission boundaries for delegated administration",
+    "Separate AWS accounts for dev, staging, and production"
+  ]
+}

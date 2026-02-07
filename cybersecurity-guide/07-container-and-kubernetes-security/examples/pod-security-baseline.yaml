@@ -1,0 +1,289 @@
+# Hardened Pod Security Specifications
+# Compliant with Kubernetes Pod Security Standards (Restricted level)
+
+---
+# ============================================================
+# 1. Web Application — Restricted-compliant deployment
+# ============================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web-app
+  namespace: production
+  labels:
+    app: web-app
+    tier: web
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: web-app
+  template:
+    metadata:
+      labels:
+        app: web-app
+        tier: web
+      annotations:
+        # Seccomp profile annotation (for older clusters)
+        seccomp.security.alpha.kubernetes.io/pod: runtime/default
+    spec:
+      # --- Pod-level security ---
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+
+      # Don't share host namespaces
+      hostNetwork: false
+      hostPID: false
+      hostIPC: false
+
+      # Dedicated service account with no auto-mounted token
+      serviceAccountName: web-app-sa
+      automountServiceAccountToken: false
+
+      # Anti-affinity: spread across nodes for resilience
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app: web-app
+                topologyKey: kubernetes.io/hostname
+
+      containers:
+        - name: web-app
+          # Pin to SHA digest, not tag
+          image: registry.example.com/web-app@sha256:a1b2c3d4e5f6...
+          
+          # --- Container-level security ---
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+
+          ports:
+            - containerPort: 3000
+              protocol: TCP
+
+          # --- Resource limits (prevent DoS) ---
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+
+          # --- Health checks ---
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 3000
+            initialDelaySeconds: 10
+            periodSeconds: 15
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: 3000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+
+          # --- Environment from secrets (not hardcoded) ---
+          env:
+            - name: NODE_ENV
+              value: "production"
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: app-secrets
+                  key: database-url
+            - name: API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: app-secrets
+                  key: api-key
+
+          # --- Writable directories via emptyDir ---
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: cache
+              mountPath: /app/.cache
+
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 100Mi
+        - name: cache
+          emptyDir:
+            sizeLimit: 200Mi
+
+---
+# ============================================================
+# 2. Service Account — Dedicated, minimal permissions
+# ============================================================
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: web-app-sa
+  namespace: production
+  labels:
+    app: web-app
+automountServiceAccountToken: false
+
+---
+# ============================================================
+# 3. Worker Pod — Batch processing with strict security
+# ============================================================
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: data-processor
+  namespace: production
+spec:
+  schedule: "0 */6 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 3600  # Kill after 1 hour
+      template:
+        metadata:
+          labels:
+            app: data-processor
+            tier: worker
+        spec:
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10002
+            runAsGroup: 10002
+            fsGroup: 10002
+            seccompProfile:
+              type: RuntimeDefault
+          serviceAccountName: data-processor-sa
+          automountServiceAccountToken: false
+
+          containers:
+            - name: processor
+              image: registry.example.com/data-processor@sha256:f1e2d3c4b5a6...
+              
+              securityContext:
+                runAsNonRoot: true
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              
+              resources:
+                requests:
+                  cpu: 500m
+                  memory: 512Mi
+                limits:
+                  cpu: "2"
+                  memory: 1Gi
+              
+              env:
+                - name: BATCH_SIZE
+                  value: "1000"
+                - name: DB_CONNECTION
+                  valueFrom:
+                    secretKeyRef:
+                      name: processor-secrets
+                      key: db-connection
+              
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+                - name: output
+                  mountPath: /app/output
+
+          volumes:
+            - name: tmp
+              emptyDir:
+                sizeLimit: 500Mi
+            - name: output
+              emptyDir:
+                sizeLimit: 1Gi
+
+---
+# ============================================================
+# 4. Namespace configuration with Pod Security Standards
+# ============================================================
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: production
+  labels:
+    # Enforce restricted standard — reject non-compliant pods
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    # Warn on restricted violations
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: latest
+    # Audit restricted violations
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: latest
+
+---
+# ============================================================
+# 5. ResourceQuota — Prevent resource exhaustion
+# ============================================================
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: production-quota
+  namespace: production
+spec:
+  hard:
+    requests.cpu: "20"
+    requests.memory: 40Gi
+    limits.cpu: "40"
+    limits.memory: 80Gi
+    pods: "100"
+    services: "20"
+    secrets: "50"
+    configmaps: "50"
+    persistentvolumeclaims: "20"
+
+---
+# ============================================================
+# 6. LimitRange — Set default limits for pods without them
+# ============================================================
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: production-limits
+  namespace: production
+spec:
+  limits:
+    - type: Container
+      default:
+        cpu: 200m
+        memory: 256Mi
+      defaultRequest:
+        cpu: 50m
+        memory: 64Mi
+      max:
+        cpu: "4"
+        memory: 4Gi
+      min:
+        cpu: 10m
+        memory: 16Mi

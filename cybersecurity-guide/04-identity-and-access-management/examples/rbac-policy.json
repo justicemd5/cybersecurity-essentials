@@ -1,0 +1,185 @@
+{
+  "_purpose": "Production RBAC policy for a multi-tenant SaaS API. Demonstrates role hierarchy, permission scoping, and tenant isolation.",
+  "_explanation": "This policy defines roles, permissions, and assignment rules for a multi-tenant project management API. Each role has scoped permissions that follow the principle of least privilege. Tenant isolation ensures users in Tenant A cannot access Tenant B's resources.",
+  "_expected_outcome": "Clear separation of duties across roles. No role has more permissions than necessary. Tenant boundaries are enforced at the policy level.",
+
+  "version": "2.0",
+  "policy_name": "project-management-api-rbac",
+  "last_updated": "2026-02-07",
+
+  "permissions": {
+    "_comment": "Atomic permissions — the smallest units of access",
+    "projects": {
+      "projects:read": "View project details and metadata",
+      "projects:create": "Create new projects",
+      "projects:update": "Modify project settings and details",
+      "projects:delete": "Permanently delete projects",
+      "projects:archive": "Archive projects (soft delete)"
+    },
+    "tasks": {
+      "tasks:read": "View tasks within accessible projects",
+      "tasks:create": "Create new tasks",
+      "tasks:update": "Modify task details, status, assignment",
+      "tasks:delete": "Delete tasks permanently"
+    },
+    "members": {
+      "members:read": "View team member list and profiles",
+      "members:invite": "Invite new members to the tenant",
+      "members:remove": "Remove members from the tenant",
+      "members:update_role": "Change a member's role"
+    },
+    "billing": {
+      "billing:read": "View invoices and subscription details",
+      "billing:manage": "Update payment methods, change plan"
+    },
+    "audit": {
+      "audit:read": "View audit logs for the tenant",
+      "audit:export": "Export audit logs"
+    },
+    "api_keys": {
+      "api_keys:read": "View API key metadata (not the secret)",
+      "api_keys:create": "Generate new API keys",
+      "api_keys:revoke": "Revoke existing API keys"
+    }
+  },
+
+  "roles": {
+    "viewer": {
+      "description": "Read-only access to projects and tasks. Cannot modify anything.",
+      "use_case": "Stakeholders, clients, external auditors",
+      "permissions": [
+        "projects:read",
+        "tasks:read",
+        "members:read"
+      ],
+      "inherits": null
+    },
+
+    "member": {
+      "description": "Standard team member. Can create and manage tasks within assigned projects.",
+      "use_case": "Engineers, designers, individual contributors",
+      "permissions": [
+        "tasks:create",
+        "tasks:update"
+      ],
+      "inherits": "viewer",
+      "_effective_permissions": [
+        "projects:read",
+        "tasks:read",
+        "members:read",
+        "tasks:create",
+        "tasks:update"
+      ]
+    },
+
+    "project_manager": {
+      "description": "Can manage projects and tasks, invite members. Cannot delete projects or manage billing.",
+      "use_case": "Team leads, project managers",
+      "permissions": [
+        "projects:create",
+        "projects:update",
+        "projects:archive",
+        "tasks:delete",
+        "members:invite"
+      ],
+      "inherits": "member",
+      "_effective_permissions": [
+        "projects:read",
+        "projects:create",
+        "projects:update",
+        "projects:archive",
+        "tasks:read",
+        "tasks:create",
+        "tasks:update",
+        "tasks:delete",
+        "members:read",
+        "members:invite"
+      ]
+    },
+
+    "admin": {
+      "description": "Full tenant administration. Can manage members, roles, API keys, and view audit logs. Cannot manage billing (separation of duties).",
+      "use_case": "Engineering managers, team admins",
+      "permissions": [
+        "projects:delete",
+        "members:remove",
+        "members:update_role",
+        "audit:read",
+        "audit:export",
+        "api_keys:read",
+        "api_keys:create",
+        "api_keys:revoke"
+      ],
+      "inherits": "project_manager"
+    },
+
+    "owner": {
+      "description": "Tenant owner. Full access including billing. Only one per tenant. Cannot be removed by admins.",
+      "use_case": "Company owner, account creator",
+      "permissions": [
+        "billing:read",
+        "billing:manage"
+      ],
+      "inherits": "admin",
+      "constraints": {
+        "max_per_tenant": 1,
+        "removable_by_admin": false,
+        "requires_mfa": true
+      }
+    }
+  },
+
+  "tenant_isolation": {
+    "_comment": "All access is scoped to the user's tenant. Cross-tenant access is impossible at the policy level.",
+    "enforcement": "Every API request includes tenant_id from the authenticated JWT. The authorization middleware filters all database queries by tenant_id. There is no 'super-tenant' or cross-tenant query capability.",
+    "rules": [
+      {
+        "rule": "tenant_scope",
+        "description": "All resource access MUST include tenant_id filter",
+        "enforcement_point": "API middleware (pre-handler)"
+      },
+      {
+        "rule": "no_cross_tenant",
+        "description": "A user with role in Tenant A has ZERO permissions in Tenant B",
+        "enforcement_point": "JWT audience claim validation"
+      },
+      {
+        "rule": "tenant_id_from_token",
+        "description": "tenant_id is extracted from the JWT, never from request parameters",
+        "enforcement_point": "Token validation middleware",
+        "_security_rationale": "If tenant_id came from request params, an attacker could change it to access another tenant (IDOR)"
+      }
+    ]
+  },
+
+  "assignment_rules": {
+    "default_role_on_invite": "member",
+    "role_assignment_requires": "members:update_role",
+    "self_role_escalation": "DENIED — users cannot change their own role",
+    "role_hierarchy_enforcement": "A user can only assign roles equal to or below their own level",
+    "_hierarchy_order": ["viewer", "member", "project_manager", "admin", "owner"]
+  },
+
+  "api_key_scoping": {
+    "_comment": "API keys must be scoped to specific permissions, not inherit the creator's full role",
+    "rules": [
+      "API keys have a maximum TTL of 90 days",
+      "API keys must specify an explicit permission set (subset of creator's permissions)",
+      "API keys cannot have member management or billing permissions",
+      "All API key usage is logged with the key ID (not the secret)",
+      "Revoked keys return 401 immediately (no grace period)"
+    ]
+  },
+
+  "example_policy_evaluation": {
+    "scenario": "User alice (role: member, tenant: acme-corp) attempts DELETE /api/projects/123",
+    "steps": [
+      "1. Extract JWT → alice, tenant=acme-corp, role=member",
+      "2. Resolve effective permissions for 'member' → [projects:read, tasks:read, members:read, tasks:create, tasks:update]",
+      "3. Required permission for DELETE /api/projects/{id} → projects:delete",
+      "4. Check: 'projects:delete' in effective_permissions? → NO",
+      "5. Result: 403 Forbidden",
+      "6. Log: { user: alice, tenant: acme-corp, action: projects:delete, resource: project/123, result: DENIED }"
+    ]
+  }
+}
