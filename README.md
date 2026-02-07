@@ -20,11 +20,14 @@
 ```
 cybersecurity-guide/
 ├── README.md                              ← You are here
+├── LEARNING_PLAN.md                       ← Week-by-week study plan with checkboxes
+│
+│   ── Defensive Foundations (Sections 1–12) ──
 ├── 01-foundations/                         ← Security principles, threat modeling, mental models
 ├── 02-network-security/                   ← TCP/IP, firewalls, IDS/IPS, segmentation
 ├── 03-operating-system-security/          ← Linux/Windows hardening, process isolation
 ├── 04-identity-and-access-management/     ← AuthN/AuthZ, OAuth2, RBAC/ABAC
-├── 05-application-security/               ← OWASP Top 10, secure SDLC, crypto basics
+├── 05-application-security/               ← OWASP Top 10, secure SDLC, offensive web attacks
 ├── 06-cloud-security/                     ← AWS/Azure/GCP, cloud IAM, misconfigs
 ├── 07-container-and-kubernetes-security/  ← Image scanning, K8s RBAC, network policies
 ├── 08-security-operations-soc/            ← SIEM, log collection, alert triage
@@ -32,6 +35,17 @@ cybersecurity-guide/
 ├── 10-vulnerability-management/           ← Scanning, CVSS, patch management
 ├── 11-governance-risk-and-compliance/     ← ISO 27001, NIST, SOC 2, GDPR
 ├── 12-advanced-topics/                    ← Red teaming, threat hunting, AI security
+│
+│   ── Offensive Security / OSCP Track (Sections 13–20) ──
+├── 13-shells-and-post-exploitation/       ← Reverse shells, file transfers, post-exploitation
+├── 14-password-attacks/                   ← Hash cracking, brute forcing, credential extraction
+├── 15-linux-privilege-escalation/         ← Sudo, SUID, cron, capabilities, kernel exploits
+├── 16-windows-privilege-escalation/       ← Services, tokens, registry, Potato attacks
+├── 17-active-directory-attacks/           ← Kerberoasting, lateral movement, DCSync, BloodHound
+├── 18-pivoting-and-tunneling/             ← SSH forwarding, Chisel, Ligolo-ng, proxychains
+├── 19-client-side-and-evasion/            ← Office macros, HTA, shellcode runners, AV evasion
+├── 20-exploit-development/                ← Public exploit research, modification, cross-compiling
+│
 └── appendix/                              ← Tools reference, glossary, lab setup
 ```
 
@@ -72,7 +86,7 @@ Diagrams use **Mermaid** syntax (renderable on GitHub, GitLab, and most Markdown
 | 02 | Network Security | Firewalls, IDS/IPS, DNS security, segmentation | ⭐⭐ |
 | 03 | OS Security | Linux/Windows hardening, process isolation, auditing | ⭐⭐ |
 | 04 | Identity & Access Management | OAuth2, OIDC, RBAC/ABAC, privilege escalation | ⭐⭐ |
-| 05 | Application Security | OWASP Top 10, secure SDLC, secrets handling | ⭐⭐⭐ |
+| 05 | Application Security | OWASP Top 10, secure SDLC, offensive web attacks | ⭐⭐⭐ |
 | 06 | Cloud Security | Shared responsibility, cloud IAM, misconfigurations | ⭐⭐⭐ |
 | 07 | Container & K8s Security | Image scanning, K8s RBAC, pod security standards | ⭐⭐⭐ |
 | 08 | Security Operations (SOC) | SIEM, log correlation, alert triage | ⭐⭐⭐ |
@@ -80,6 +94,15 @@ Diagrams use **Mermaid** syntax (renderable on GitHub, GitLab, and most Markdown
 | 10 | Vulnerability Management | CVSS, scanning, remediation tracking | ⭐⭐⭐ |
 | 11 | GRC | ISO 27001, NIST CSF, SOC 2, GDPR | ⭐⭐⭐ |
 | 12 | Advanced Topics | Red teaming, threat hunting, AI security | ⭐⭐⭐⭐⭐ |
+| | **── OSCP Offensive Track ──** | | |
+| 13 | Shells & Post-Exploitation | Reverse/bind shells, stabilisation, file transfers | ⭐⭐⭐ |
+| 14 | Password Attacks | Hash cracking, Hashcat/John, Responder, credential extraction | ⭐⭐⭐ |
+| 15 | Linux Privilege Escalation | Sudo, SUID, cron, capabilities, kernel exploits | ⭐⭐⭐⭐ |
+| 16 | Windows Privilege Escalation | Services, tokens, Potato attacks, registry exploits | ⭐⭐⭐⭐ |
+| 17 | Active Directory Attacks | Kerberoasting, lateral movement, DCSync, BloodHound | ⭐⭐⭐⭐⭐ |
+| 18 | Pivoting & Tunneling | SSH forwarding, Chisel, Ligolo-ng, multi-hop | ⭐⭐⭐⭐ |
+| 19 | Client-Side & AV Evasion | Office macros, HTA, shellcode runners, AMSI bypass | ⭐⭐⭐⭐ |
+| 20 | Exploit Research & Modification | searchsploit, exploit modification, cross-compiling | ⭐⭐⭐⭐ |
 
 ---
 
@@ -104,6 +127,21 @@ For hands-on exercises, you'll benefit from:
 - Wireshark, nmap, Burp Suite Community Edition
 
 See [`appendix/lab-setup.md`](appendix/lab-setup.md) for detailed setup instructions.
+
+---
+
+## OSCP Exam Preparation
+
+Sections **13–20** form a complete **Offensive Security (OSCP) preparation track**.
+If your goal is OSCP, you can work through the defensive sections (1–12) first for
+foundations, then focus entirely on sections 13–20, which cover:
+
+- All OSCP exam domains (AD set, standalone machines, bonus points)
+- Every major tool (Nmap, Burp, Hashcat, BloodHound, Chisel, Ligolo, Mimikatz, etc.)
+- Realistic attack chains and decision trees
+- Practice lab recommendations (Proving Grounds, HTB, TryHackMe)
+
+See the **[LEARNING_PLAN.md](LEARNING_PLAN.md)** for a week-by-week study schedule that includes both tracks.
 
 ---
 
